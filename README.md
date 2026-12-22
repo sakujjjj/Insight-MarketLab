@@ -1,15 +1,17 @@
-# MarketLab
+# TAICA_生成式AI：文字與圖像生成的原理與實務 期末專案報告
+
+## MarketLab
 
 MarketLab 是可回測的金融分析 Agent 工作台。使用者選定歷史錨點後，系統依當時看得到的 K 線與新聞，由技術規則與 **GPT 6 Astra** 共同產出多空報告與紙上交易決策，再用錨點之後的行情做驗證。
 
 - 程式庫（公開）：<https://github.com/sakujjjj/Insight-MarketLab>
 - 工作台：<http://127.0.0.1:9021/>
 - Agent 後台：<http://127.0.0.1:9021/dashboard>
-- Demo 影片：【待上傳後填入 YouTube 連結】
+- Demo 影片：
 
 ---
 
-## 期末專案報告
+
 
 ### 一、使用的模型
 
@@ -35,7 +37,7 @@ MarketLab 是可回測的金融分析 Agent 工作台。使用者選定歷史錨
 
 ![Prompt 與生成結果](docs/final-report/17-prompt-evidence.png)
 
-圖 1　新聞／決策 Prompt，以及 2026-09-03 0050.TW 的生成結果。
+圖 1　新聞／決策 Prompt，以及 時間錨點設為 2026-09-03 0050.TW 的生成結果。
 
 ### 二、專案目的
 

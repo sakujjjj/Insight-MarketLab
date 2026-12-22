@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -29,6 +29,8 @@ from .services import market_data
 from .services.quant import backtest, market_for
 from .services.scanner import scanner
 from .services.alerts import alerts
+from .services.daily_report import daily_report, history as report_history, render_html as render_report_html
+from .data.universe import UNIVERSE, SYMBOLS
 from .services.store import watchlist_store
 from .services.agent_reports import legacy_reports
 from .analysis.news_agent import insufficient_news_report
@@ -53,8 +55,10 @@ async def lifespan(_: FastAPI):
         pass
     scanner.start()
     alerts.start()
+    daily_report.start()
     yield
     alerts.stop_event.set()
+    daily_report.stop_event.set()
 
 
 app = FastAPI(title="MarketLab", version="1.0.0", lifespan=lifespan)
@@ -184,7 +188,7 @@ def legacy_news_agent(body: NewsAgentRequest):
 class ExecutionRequest(BaseModel):
     technicalReportId: str
     newsReportId: str
-    technicalWeight: float = Field(.5, ge=0, le=1)
+    technicalWeight: float = Field(.65, ge=0, le=1)
     minConfidence: float = Field(52, ge=0, le=100)
     maxHoldingBars: int = Field(5, ge=1, le=7)
     holdThresholdPct: float = Field(2, ge=.1, le=20)
@@ -208,7 +212,8 @@ def legacy_execution(body: ExecutionRequest):
     full=safe_upstream(lambda:market_data.candles(identity["symbol"],identity["interval"],"5y",None))["candles"]
     future=[row for row in full if candle_day(identity['symbol'],identity['interval'],row['time']).isoformat()>identity['anchor']]
     target,stop=(technical['report']['downside'],technical['report']['expectedSell']) if decision['action']=='SELL' else (technical['report']['expectedSell'],technical['report']['downside'])
-    validation=paper_validate(decision,future,target,stop,body.maxHoldingBars,body.holdThresholdPct)
+    validation=paper_validate(decision,future,target,stop,body.maxHoldingBars,body.holdThresholdPct,
+                              reference=technical['report'].get('referencePrice'))
     return {"reportId":decision_id,"identity":identity,"decision":decision,"validation":validation}
 
 
@@ -227,6 +232,72 @@ app.include_router(flow_router)
 
 class WatchlistItem(BaseModel):
     symbol: str
+
+
+@app.get("/api/daily-report/universe")
+def daily_report_universe():
+    return {"total": len(SYMBOLS),
+            "symbols": [{"symbol": s, "name": n, "sector": c,
+                         "market": "台股" if s.endswith((".TW", ".TWO")) else "美股"} for s, n, c in UNIVERSE]}
+
+
+@app.get("/api/daily-report/status")
+def daily_report_status():
+    from .services.mailer import missing_settings
+    return {**daily_report.status, "enabled": settings.daily_report_enabled,
+            "scheduledAt": settings.daily_report_time, "timezone": settings.daily_report_timezone,
+            "weekdaysOnly": settings.daily_report_weekdays_only,
+            "lastRunDate": daily_report.last_run_date.isoformat() if daily_report.last_run_date else None,
+            "mailMissing": missing_settings()}
+
+
+class DailyReportRequest(BaseModel):
+    symbols: list[str] | None = Field(None, max_length=70)
+    notify: bool = True
+
+
+@app.post("/api/daily-report/run")
+def daily_report_run(body: DailyReportRequest, tasks: BackgroundTasks):
+    """Kick off a run now. `symbols` limits the universe, which is how you smoke-test
+    the mail path without paying for 70 LLM calls."""
+    targets = None
+    if body.symbols:
+        targets = [normalize_symbol(s) for s in body.symbols]
+        unknown = [s for s in targets if s not in SYMBOLS]
+        if unknown:
+            raise HTTPException(422, "不在固定清單內的標的：" + "、".join(unknown))
+    if daily_report.running:
+        raise HTTPException(409, "每日報告正在執行中")
+    tasks.add_task(lambda: daily_report.run(targets, body.notify))
+    return {"started": True, "total": len(targets or SYMBOLS), "notify": body.notify,
+            "usedDefault": targets is None, "hint": "以 GET /api/daily-report/status 追蹤進度"}
+
+
+@app.get("/api/daily-report/history")
+def daily_report_history(limit: int = Query(20, ge=1, le=100)):
+    return report_history.list(limit)
+
+
+@app.get("/api/daily-report/history/{run_id}")
+def daily_report_detail(run_id: str):
+    record = report_history.get(run_id)
+    if not record:
+        raise HTTPException(404, "找不到這筆執行紀錄")
+    return record
+
+
+@app.get("/api/daily-report/history/{run_id}/preview", include_in_schema=False)
+def daily_report_preview(run_id: str):
+    """The exact HTML that was mailed, so the page can show what the recipient saw."""
+    record = report_history.get(run_id)
+    if not record:
+        raise HTTPException(404, "找不到這筆執行紀錄")
+    if not record.get("rows"):
+        raise HTTPException(409, "這筆紀錄沒有可呈現的結果")
+    html = render_report_html({"rows": record["rows"], "reportDate": record.get("reportDate") or "—",
+                               "elapsedSeconds": record.get("elapsedSeconds") or 0, "total": record["total"]},
+                              link_base="", link_target="_blank")
+    return Response(content=html, media_type="text/html; charset=utf-8")
 
 
 @app.get("/api/watchlist")
@@ -279,6 +350,9 @@ def home_page(): return page("index.html")
 @app.get("/dashboard", include_in_schema=False)
 def dashboard_page(): return page("dashboard.html")
 
+@app.get("/prediction", include_in_schema=False)
+def prediction_page(): return page("prediction.html")
+
 
 @app.get("/scanner", include_in_schema=False)
 def scanner_page(): return page("scanner.html")
@@ -290,3 +364,6 @@ def stock_page(): return page("stock.html")
 
 @app.get("/quant", include_in_schema=False)
 def quant_page(): return page("quant.html")
+
+@app.get("/reports", include_in_schema=False)
+def reports_page(): return page("reports.html")

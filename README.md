@@ -5,8 +5,8 @@
 MarketLab 是可回測的金融分析 Agent 工作台。使用者選定歷史錨點後，系統依當時看得到的 K 線與新聞，由技術規則與 **GPT 6 Astra** 共同產出多空報告與紙上交易決策，再用錨點之後的行情做驗證。
 
 - 程式庫（公開）：<https://github.com/sakujjjj/Insight-MarketLab>
-- 工作台：<http://127.0.0.1:9021/>
-- Agent 後台：<http://127.0.0.1:9021/dashboard>
+- 工作台：地端
+- Agent 後台：地端
 - Demo 影片：
 
 ---
